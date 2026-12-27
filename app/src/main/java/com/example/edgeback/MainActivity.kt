@@ -1,6 +1,7 @@
 package com.example.edgeback
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
@@ -63,6 +64,10 @@ class MainActivity : Activity() {
                     Uri.parse("package:$packageName")
                 ))
             }
+        })
+        root.addView(Button(this).apply {
+            text = "مشاركة التطبيق (إرسال APK)"
+            setOnClickListener { shareApp() }
         })
 
         root.addView(settingsBox())
@@ -160,6 +165,40 @@ class MainActivity : Activity() {
     }
 
     // ---------- الحالة والتحديث ----------
+    /** يرسل ملف APK التطبيق نفسه لشخص آخر حتى يثبّته، ويا رابط التنزيل احتياط */
+    private fun shareApp() {
+        Toast.makeText(this, "جاري تجهيز الملف…", Toast.LENGTH_SHORT).show()
+        Thread {
+            try {
+                val src = File(applicationInfo.sourceDir)
+                val dir = File(cacheDir, "share").apply { mkdirs() }
+                val dst = File(dir, "EdgeBack-${BuildConfig.VERSION_NAME}.apk")
+                src.inputStream().use { input ->
+                    dst.outputStream().use { output -> input.copyTo(output) }
+                }
+                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", dst)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/vnd.android.package-archive"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(
+                        Intent.EXTRA_TEXT,
+                        "Edge Back: سحب من حافة الشاشة = زر رجوع\n" +
+                                "https://github.com/${BuildConfig.REPO}/releases/latest"
+                    )
+                    clipData = ClipData.newUri(contentResolver, "EdgeBack", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runOnUiThread {
+                    startActivity(Intent.createChooser(intent, "مشاركة Edge Back"))
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "ما كدرت أجهّز الملف: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
     /** يفتح صفحة خدمة Edge Back نفسها مباشرة، وإذا رفض النظام يفتح قائمة إمكانية الوصول */
     private fun openServiceSettings() {
         val cn = ComponentName(this, EdgeService::class.java)
