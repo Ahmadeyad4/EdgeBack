@@ -8,21 +8,38 @@ import android.graphics.Path
 import android.view.View
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * تأثير السحب مثل إيماءة الرجوع بالنظام:
  * فقاعة سودة تطلع من الحافة وبيها سهم يشير للداخل، وتكبر ويا تقدم السحب.
+ *
+ * النافذة ثابتة الحجم والمكان طوال السحبة، والرسم بس يتحدث داخلها،
+ * حتى ما يصير تأخير من إعادة ترتيب النافذة عند النظام ويا كل حركة إصبع.
  */
 class EdgeFxView(context: Context, private val left: Boolean) : View(context) {
 
     /** تقدم السحب 0..1 */
     var progress: Float = 0f
         set(value) {
-            field = value.coerceIn(0f, 1f)
-            invalidate()
+            val v = value.coerceIn(0f, 1f)
+            if (v != field) {
+                field = v
+                invalidate()
+            }
+        }
+
+    /** مكان إصبع المستخدم عمودياً، الفقاعة تتبعه */
+    var centerY: Float = 0f
+        set(value) {
+            if (value != field) {
+                field = value
+                if (progress > 0f) invalidate()
+            }
         }
 
     private val dp = resources.displayMetrics.density
+    private val blobH = 210f * dp
     private val blobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(242, 18, 18, 20)
         style = Paint.Style.FILL
@@ -38,31 +55,34 @@ class EdgeFxView(context: Context, private val left: Boolean) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w <= 1f || h <= 1f) return
+        if (progress <= 0f || width <= 1 || height <= 1) return
+
+        // الفقاعة تطلع بسرعة بالبداية وبعدين تتباطأ، مثل إيماءة النظام
+        val w = width * sqrt(progress)
+        val h = minOf(blobH, height.toFloat())
+        val top = (centerY - h / 2f).coerceIn(0f, maxOf(0f, height - h))
 
         // قاعدة الفقاعة على الحافة، وراسها يشير للداخل
-        val baseX = if (left) 0f else w
-        val tipX = if (left) w else 0f
+        val baseX = if (left) 0f else width.toFloat()
+        val tipX = if (left) w else width - w
         fun x(fracFromBase: Float) = baseX + (tipX - baseX) * fracFromBase
 
         path.reset()
-        path.moveTo(baseX, 0f)
+        path.moveTo(baseX, top)
         // منحنى علوي مقعّر من الحافة إلى راس الفقاعة
-        path.cubicTo(x(0.02f), h * 0.30f, x(0.72f), h * 0.40f, tipX, h * 0.5f)
+        path.cubicTo(x(0.02f), top + h * 0.30f, x(0.72f), top + h * 0.40f, tipX, top + h * 0.5f)
         // منحنى سفلي متماثل
-        path.cubicTo(x(0.72f), h * 0.60f, x(0.02f), h * 0.70f, baseX, h)
+        path.cubicTo(x(0.72f), top + h * 0.60f, x(0.02f), top + h * 0.70f, baseX, top + h)
         path.close()
         canvas.drawPath(path, blobPaint)
 
-        // السهم يظهر تدريجياً بعد بداية السحب
-        val arrowAlpha = ((progress - 0.2f) / 0.8f).coerceIn(0f, 1f)
+        // السهم يظهر من بداية السحب تقريباً
+        val arrowAlpha = ((progress - 0.05f) / 0.6f).coerceIn(0f, 1f)
         if (arrowAlpha <= 0f) return
         arrowPaint.alpha = (255 * arrowAlpha).toInt()
 
         val dir = if (left) 1f else -1f // اتجاه السهم للداخل
-        val cy = h * 0.5f
+        val cy = top + h * 0.5f
         val cx = x(0.52f)
         val halfShaft = 14f * dp
         val headLen = 10.5f * dp

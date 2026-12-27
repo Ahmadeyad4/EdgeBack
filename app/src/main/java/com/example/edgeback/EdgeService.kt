@@ -57,36 +57,28 @@ class EdgeService : AccessibilityService() {
         val top = (centerY - h / 2f).toInt().coerceIn(0, maxOf(0, screenH - h))
         val threshold = Cfg.int(this, "dist", 60) * dp
 
-        // تأثير السحب: فقاعة سودة بسهم مثل إيماءة الرجوع بالنظام
+        // تأثير السحب: فقاعة سودة بسهم مثل إيماءة الرجوع بالنظام.
+        // النافذة ثابتة بطول الشاشة، والرسم بس يتحدث داخلها ويا حركة الإصبع،
+        // بدون إعادة ترتيب النافذة عند النظام حتى ما يتأخر السهم عن الإصبع.
         var fx: EdgeFxView? = null
-        var fxLp: WindowManager.LayoutParams? = null
-        val fxH = (210 * dp).toInt().coerceAtMost(screenH)
         val fxMaxW = (62 * dp).toInt()
         if (Cfg.bool(this, "effect", true)) {
             val v = EdgeFxView(this, left)
-            v.visibility = View.GONE
-            val lp = overlay(1, fxH, false)
+            val lp = overlay(fxMaxW, screenH, false)
             lp.gravity = side or Gravity.TOP
             wm.addView(v, lp)
             views += v
             fx = v
-            fxLp = lp
         }
 
         fun showFx(p: Float, y: Float) {
             val v = fx ?: return
-            val lp = fxLp ?: return
-            // الفقاعة تطلع بسرعة بالبداية وبعدين تتباطأ، مثل إيماءة النظام
-            val eased = kotlin.math.sqrt(p.coerceIn(0f, 1f))
-            lp.width = maxOf(1, (fxMaxW * eased).toInt())
-            lp.y = (y - fxH / 2f).toInt().coerceIn(0, maxOf(0, screenH - fxH))
+            v.centerY = y
             v.progress = p
-            v.visibility = View.VISIBLE
-            wm.updateViewLayout(v, lp)
         }
 
         fun hideFx() {
-            fx?.visibility = View.GONE
+            fx?.progress = 0f
         }
 
         // منطقة اللمس
@@ -109,7 +101,11 @@ class EdgeService : AccessibilityService() {
 
         zone.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { startX = e.rawX; fired = false }
+                MotionEvent.ACTION_DOWN -> {
+                    startX = e.rawX; fired = false
+                    // أحداث اللمس توصل فوراً بدون تجميع، حتى يتبع السهم الإصبع بدون تأخير
+                    zone.requestUnbufferedDispatch(e)
+                }
                 MotionEvent.ACTION_MOVE -> {
                     val d = inward(e.rawX)
                     when {
