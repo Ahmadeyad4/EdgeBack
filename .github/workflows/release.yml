@@ -2,6 +2,7 @@ name: Release APK
 on:
   push:
     tags: ["v*"]
+    branches: [main]
 permissions:
   contents: write
 jobs:
@@ -22,10 +23,18 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASS: ${{ secrets.KEY_PASS }}
         run: |
-          VER=${GITHUB_REF_NAME#v}
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            VER=${GITHUB_REF_NAME#v}
+          else
+            # رفع على main ينشر وحده بدون Tag يدوي، برقم أحدث من v1.0.6 دائماً
+            VER=1.1.${{ github.run_number }}
+          fi
+          echo "VER=$VER" >> "$GITHUB_ENV"
           gradle assembleRelease -PverName=$VER -PverCode=${{ github.run_number }}
           mv app/build/outputs/apk/release/app-release.apk EdgeBack-$VER.apk
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ env.VER }}
+          name: v${{ env.VER }}
           files: EdgeBack-*.apk
           generate_release_notes: true
