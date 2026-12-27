@@ -553,7 +553,7 @@ class MainActivity : Activity() {
     }
 
     // ---------- الحالة والتحديث ----------
-    /** يرسل ملف APK التطبيق نفسه لشخص آخر حتى يثبّته، ويا رابط التنزيل احتياط */
+    /** يرسل ملف APK التطبيق نفسه فقط لشخص آخر حتى يثبّته، بدون أي رابط أو نص مرافق */
     private fun shareApp() {
         Toast.makeText(this, "جاري تجهيز الملف…", Toast.LENGTH_SHORT).show()
         Thread {
@@ -568,16 +568,19 @@ class MainActivity : Activity() {
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "application/vnd.android.package-archive"
                     putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(
-                        Intent.EXTRA_TEXT,
-                        "Edge Back: سحب من حافة الشاشة = زر رجوع\n" +
-                                "https://github.com/${BuildConfig.REPO}/releases/latest"
-                    )
                     clipData = ClipData.newUri(contentResolver, "EdgeBack", uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 runOnUiThread {
-                    startActivity(Intent.createChooser(intent, "مشاركة Edge Back"))
+                    try {
+                        startActivity(Intent.createChooser(intent, "مشاركة Edge Back"))
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            this,
+                            "ما لكيت تطبيق يقبل ملف APK للمشاركة. جرّب تطبيق مراسلة ثاني يسمح بإرسال الملفات.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
             } catch (e: Exception) {
                 runOnUiThread {
