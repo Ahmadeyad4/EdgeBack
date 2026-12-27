@@ -5,7 +5,6 @@ import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -58,21 +57,13 @@ class EdgeService : AccessibilityService() {
         val top = (centerY - h / 2f).toInt().coerceIn(0, maxOf(0, screenH - h))
         val threshold = Cfg.int(this, "dist", 60) * dp
 
-        // التأثير الشفاف أثناء السحب
-        var fx: View? = null
+        // تأثير السحب: فقاعة سودة بسهم مثل إيماءة الرجوع بالنظام
+        var fx: EdgeFxView? = null
         var fxLp: WindowManager.LayoutParams? = null
-        val fxBg = GradientDrawable()
-        val fxH = (110 * dp).toInt()
-        val fxMaxW = (44 * dp).toInt()
+        val fxH = (210 * dp).toInt().coerceAtMost(screenH)
+        val fxMaxW = (62 * dp).toInt()
         if (Cfg.bool(this, "effect", true)) {
-            val r = 40 * dp
-            fxBg.cornerRadii = if (left)
-                floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
-            else
-                floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
-            fxBg.setColor(Color.argb(110, 61, 139, 255))
-            val v = View(this)
-            v.background = fxBg
+            val v = EdgeFxView(this, left)
             v.visibility = View.GONE
             val lp = overlay(1, fxH, false)
             lp.gravity = side or Gravity.TOP
@@ -85,12 +76,11 @@ class EdgeService : AccessibilityService() {
         fun showFx(p: Float, y: Float) {
             val v = fx ?: return
             val lp = fxLp ?: return
-            lp.width = maxOf(1, (fxMaxW * p).toInt())
+            // الفقاعة تطلع بسرعة بالبداية وبعدين تتباطأ، مثل إيماءة النظام
+            val eased = kotlin.math.sqrt(p.coerceIn(0f, 1f))
+            lp.width = maxOf(1, (fxMaxW * eased).toInt())
             lp.y = (y - fxH / 2f).toInt().coerceIn(0, maxOf(0, screenH - fxH))
-            fxBg.setColor(
-                if (p >= 1f) Color.argb(150, 0, 200, 83) else Color.argb(110, 61, 139, 255)
-            )
-            v.alpha = 0.35f + 0.65f * p
+            v.progress = p
             v.visibility = View.VISIBLE
             wm.updateViewLayout(v, lp)
         }
