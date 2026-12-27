@@ -1,6 +1,9 @@
 package com.example.edgeback
 
 import android.accessibilityservice.AccessibilityService
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Color
@@ -20,6 +23,7 @@ import android.view.accessibility.AccessibilityEvent
 class EdgeService : AccessibilityService() {
     private lateinit var wm: WindowManager
     private val views = mutableListOf<View>()
+    private val cleanups = mutableListOf<() -> Unit>()
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> rebuild() }
     private val handler = Handler(Looper.getMainLooper())
 
@@ -65,6 +69,8 @@ class EdgeService : AccessibilityService() {
     }
 
     private fun rebuild() {
+        cleanups.forEach { runCatching { it() } }
+        cleanups.clear()
         views.forEach { runCatching { wm.removeView(it) } }
         views.clear()
         if (Cfg.bool(this, "left", true)) addEdge(Gravity.LEFT)
@@ -111,49 +117,90 @@ class EdgeService : AccessibilityService() {
         // إعداد "dist" يحدد بس متى يتنفّذ الرجوع، والرسم يمشي بسرعته هو.
         val fxDist = 96f * dp
 
+        // حالة الرسم صريحة: كل إخفاء له رقم جيل ومؤقّت ضمان، حتى لا تبقى
+        // الفقاعة معلّقة إذا أُلغي الأنيميشن أو تغيّرت الشاشة بنصّه.
+        var fxAnimator: ValueAnimator? = null
+        var fxGeneration = 0
+        var fxWatchdog: Runnable? = null
+
+        fun forceHideFx() {
+            val v = fx ?: return
+            fxGeneration++
+            fxWatchdog?.let { handler.removeCallbacks(it) }
+            fxWatchdog = null
+            val animator = fxAnimator
+            fxAnimator = null
+            animator?.cancel()
+            v.animate().cancel()
+            v.progress = 0f
+            v.alpha = 1f
+        }
+
+        fun cancelFxAnimation() {
+            fxGeneration++
+            fxWatchdog?.let { handler.removeCallbacks(it) }
+            fxWatchdog = null
+            fxAnimator?.cancel()
+            fxAnimator = null
+            fx?.animate()?.cancel()
+        }
+
+        cleanups += { cancelFxAnimation(); forceHideFx() }
+
         fun showFx(d: Float, y: Float) {
             val v = fx ?: return
-            v.animate().cancel()
+            cancelFxAnimation()
             v.alpha = 1f
             v.centerY = y
             v.progress = (d / fxDist).coerceIn(0f, 1f)
         }
 
-        // اختفاء ناعم: الفقاعة ترجع للحافة بسرعة ثابتة بدل ما تختفي فجأة
-        fun hideFx() {
+        fun animateFxHide(durationMs: Long, finish: Boolean) {
             val v = fx ?: return
-            if (v.progress <= 0f) return
-            val start = v.progress
-            v.animate().cancel()
-            v.animate()
-                .alpha(1f)
-                .setDuration(130)
-                .setUpdateListener { anim ->
-                    v.progress = start * (1f - anim.animatedFraction)
+            cancelFxAnimation()
+            if (v.progress <= 0f && v.alpha >= 1f) {
+                forceHideFx()
+                return
+            }
+            val generation = fxGeneration
+            val startProgress = v.progress
+            val startAlpha = v.alpha
+            val watchdog = Runnable {
+                if (generation == fxGeneration) forceHideFx()
+            }
+            fxWatchdog = watchdog
+            // ضمان زمني مستقل عن الأنيميشن: مهما صار، الرسم يختفي.
+            handler.postDelayed(watchdog, durationMs + 160L)
+            fxAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = durationMs
+                addUpdateListener { anim ->
+                    if (generation != fxGeneration) return@addUpdateListener
+                    val t = anim.animatedFraction
+                    v.progress = if (finish) {
+                        startProgress + (1f - startProgress) * t
+                    } else {
+                        startProgress * (1f - t)
+                    }
+                    v.alpha = if (finish) startAlpha * (1f - t) else 1f
                 }
-                .withEndAction { v.progress = 0f }
-                .start()
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (generation == fxGeneration) forceHideFx()
+                    }
+                    override fun onAnimationCancel(animation: Animator) {
+                        if (generation == fxGeneration) forceHideFx()
+                    }
+                })
+                start()
+            }
         }
+
+        // اختفاء ناعم: الفقاعة ترجع للحافة بسرعة ثابتة بدل ما تختفي فجأة
+        fun hideFx() = animateFxHide(130L, finish = false)
 
         // من يتنفّذ الرجوع، الرسم يكمل ويختفي تدريجياً بسرعة ثابتة،
         // حتى لو كانت مسافة الرجوع بالإعدادات قصيرة
-        fun finishFx() {
-            val v = fx ?: return
-            val start = v.progress
-            v.animate().cancel()
-            v.animate()
-                .alpha(0f)
-                .setDuration(190)
-                .setUpdateListener { anim ->
-                    val t = anim.animatedFraction
-                    v.progress = start + (1f - start) * t
-                }
-                .withEndAction {
-                    v.progress = 0f
-                    v.alpha = 1f
-                }
-                .start()
-        }
+        fun finishFx() = animateFxHide(190L, finish = true)
 
         // منطقة اللمس
         val zone = View(this)
@@ -177,6 +224,10 @@ class EdgeService : AccessibilityService() {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = e.rawX; fired = false
+                    // سحبة جديدة تلغي أي اختفاء سابق حتى لا يخفي الرسم الجديد
+                    cancelFxAnimation()
+                    fx?.alpha = 1f
+                    fx?.progress = 0f
                     // أحداث اللمس توصل فوراً بدون تجميع، حتى يتبع السهم الإصبع بدون تأخير
                     zone.requestUnbufferedDispatch(e)
                 }
@@ -192,14 +243,20 @@ class EdgeService : AccessibilityService() {
                         else -> hideFx()
                     }
                 }
-                MotionEvent.ACTION_UP -> {
-                    // احتياط إذا وصلت المسافة بدون أحداث حركة كافية
-                    if (inward(e.rawX) >= threshold) {
-                        showFx(inward(e.rawX), e.rawY)
-                        fireBack()
-                    } else hideFx()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    when {
+                        // الرجوع تنفّذ أصلاً: لا تعيد إظهار الفقاعة عند رفع الإصبع،
+                        // لأن هذا كان يلغي الاختفاء ويخلّيها معلّقة على الشاشة.
+                        fired -> finishFx()
+                        e.actionMasked == MotionEvent.ACTION_UP &&
+                            inward(e.rawX) >= threshold -> {
+                            // احتياط إذا وصلت المسافة بدون أحداث حركة كافية
+                            showFx(inward(e.rawX), e.rawY)
+                            fireBack()
+                        }
+                        else -> hideFx()
+                    }
                 }
-                MotionEvent.ACTION_CANCEL -> hideFx()
             }
             true
         }
@@ -214,6 +271,8 @@ class EdgeService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        cleanups.forEach { runCatching { it() } }
+        cleanups.clear()
         handler.removeCallbacks(updateCheck)
         runCatching { Cfg.sp(this).unregisterOnSharedPreferenceChangeListener(listener) }
         views.forEach { runCatching { wm.removeView(it) } }
