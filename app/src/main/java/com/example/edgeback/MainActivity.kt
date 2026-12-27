@@ -48,24 +48,27 @@ class MainActivity : Activity() {
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
         root.addView(TextView(this).apply { text = "Edge Back"; textSize = 26f })
-        status = TextView(this).apply { textSize = 16f; setPadding(0, pad, 0, pad) }
-        root.addView(status)
-        root.addView(TextView(this).apply {
+
+        // 1) التفعيل
+        val activation = section("1. التفعيل")
+        status = TextView(this).apply { textSize = 16f; setPadding(0, pad / 2, 0, pad) }
+        activation.addView(status)
+        activation.addView(TextView(this).apply {
             text = "التفعيل مرة وحدة بس، وبعدها السحب من الحافة = رجوع مباشرة.\n" +
                     "الخدمة تنفّذ الرجوع فقط: ما تقرأ الشاشة ولا تجمع بيانات."
             textSize = 15f
             setPadding(0, 0, 0, pad)
         })
-        root.addView(Button(this).apply {
+        activation.addView(Button(this).apply {
             text = "تفعيل Edge Back"
             setOnClickListener { openServiceSettings() }
         })
-        root.addView(TextView(this).apply {
+        activation.addView(TextView(this).apply {
             text = "إذا كان زر التفعيل رمادياً (إعدادات مقيدة): افتح معلومات التطبيق ← ⋮ ← «السماح بالإعدادات المقيدة»، وبعدها ارجع فعّل الخدمة."
             textSize = 14f
             setPadding(0, pad, 0, pad / 2)
         })
-        root.addView(Button(this).apply {
+        activation.addView(Button(this).apply {
             text = "فتح معلومات التطبيق"
             setOnClickListener {
                 startActivity(Intent(
@@ -74,16 +77,23 @@ class MainActivity : Activity() {
                 ))
             }
         })
-        root.addView(Button(this).apply {
-            text = "مشاركة التطبيق (إرسال APK)"
-            setOnClickListener { shareApp() }
-        })
+        activation.addView(guideBox())
+        root.addView(activation)
 
+        // 2) السحب
+        val swipe = section("2. السحب")
         warnBox = gestureWarnBox()
-        root.addView(warnBox)
-        root.addView(settingsBox())
-        root.addView(testZoneBox())
-        root.addView(guideBox())
+        swipe.addView(warnBox)
+        swipe.addView(swipeBox())
+        root.addView(swipe)
+
+        // 3) الرسم، ومنطقة التجربة تحته مباشرة
+        val drawing = section("3. الرسم")
+        drawing.addView(drawingBox())
+        drawing.addView(testZoneBox())
+        root.addView(drawing)
+
+        // 4) التحديثات والمشاركة
         root.addView(updatesBox())
         setContentView(ScrollView(this).apply { addView(root) })
         render()
@@ -99,13 +109,27 @@ class MainActivity : Activity() {
         checkUpdates()
     }
 
+    /** قسم واضح بعنوان، حتى تبقى الإعدادات مرتبة وما تضيع بينها */
+    private fun section(title: String): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, pad, 0, pad / 2)
+        }
+        box.addView(TextView(this).apply {
+            text = title
+            textSize = 21f
+            setPadding(0, 0, 0, pad / 2)
+        })
+        return box
+    }
+
     // ---------- خانة التحديثات ----------
     private fun updatesBox(): LinearLayout {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, pad, 0, 0)
         }
-        box.addView(TextView(this).apply { text = "التحديثات"; textSize = 20f })
+        box.addView(TextView(this).apply { text = "4. التحديثات والمشاركة"; textSize = 21f })
         updStatus = TextView(this).apply {
             text = "الإصدار الحالي: ${BuildConfig.VERSION_NAME}"
             textSize = 15f
@@ -136,6 +160,10 @@ class MainActivity : Activity() {
         box.addView(Button(this).apply {
             text = "الرجوع للإصدار السابق"
             setOnClickListener { confirmPrevious() }
+        })
+        box.addView(Button(this).apply {
+            text = "مشاركة التطبيق (إرسال APK)"
+            setOnClickListener { shareApp() }
         })
         return box
     }
@@ -280,7 +308,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(0, pad, 0, 0)
         }
-        box.addView(TextView(this).apply { text = "منطقة التجربة"; textSize = 20f })
+        box.addView(TextView(this).apply { text = "منطقة التجربة"; textSize = 18f })
         val label = TextView(this).apply {
             text = "اسحب من حافة المربع للداخل"
             textSize = 15f
@@ -358,14 +386,14 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(0, pad, 0, 0)
         }
-        box.addView(TextView(this).apply { text = "دليل التفعيل"; textSize = 20f })
+        box.addView(TextView(this).apply { text = "دليل التفعيل"; textSize = 18f })
         box.addView(TextView(this).apply {
             textSize = 15f
             setPadding(0, pad / 2, 0, 0)
             text = "1. اضغط «تفعيل Edge Back» فوق، وشغّل الخدمة. هاي مرة وحدة بس.\n" +
                     "2. إذا زر التشغيل رمادي وطلع «إعدادات مقيدة»: افتح «معلومات التطبيق» ← ⋮ ← «السماح بالإعدادات المقيدة» وأكّد بالبصمة أو الرمز، وبعدها ارجع شغّل الخدمة.\n" +
                     "3. روح لأي تطبيق واسحب من حافة الشاشة للداخل، راح ترجع مثل زر الرجوع.\n" +
-                    "4. عدّل مسافة السحب وحجم المنطقة وشكل الفقاعة من الإعدادات، وجرّب بمنطقة التجربة فوق.\n" +
+                    "4. عدّل مسافة السحب وحجم المنطقة من قسم «السحب»، وشكل الفقاعة من قسم «الرسم»، وجرّب بمنطقة التجربة.\n" +
                     "الخدمة تنفّذ الرجوع فقط: ما تقرأ الشاشة ولا تجمع بيانات."
         })
         return box
@@ -415,36 +443,29 @@ class MainActivity : Activity() {
         return samsung == 1
     }
 
-    private fun settingsBox(): LinearLayout {
+    private fun swipeBox(): LinearLayout {
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
-        box.setPadding(0, pad, 0, 0)
-        val title = TextView(this)
-        title.text = "الإعدادات"
-        title.textSize = 20f
-        box.addView(title)
-        box.addView(sw("إظهار تأثير السحب", "effect", true))
         box.addView(sw("تفعيل الحافة اليمين", "right", true))
         box.addView(sw("تفعيل الحافة اليسار", "left", true))
-        previewSw = sw("إظهار مكان السحب بلون (معاينة)", "preview", false)
-        box.addView(previewSw)
         box.addView(seek("مسافة السحب لتنفيذ الرجوع (أقل = أسرع وأحسّ، ما تأثر على سرعة الرسم)", "dist", 10, 120, 60, "dp"))
         box.addView(seek("عرض المنطقة", "width", 10, 80, 20, "dp"))
         box.addView(seek("ارتفاع المنطقة", "height", 10, 100, 60, "%"))
         box.addView(seek("مكان المنطقة (من الأعلى للأسفل)", "pos", 0, 100, 50, "%"))
+        previewSw = sw("إظهار مكان السحب بلون (معاينة)", "preview", false)
+        box.addView(previewSw)
+        return box
+    }
 
-        // تخصيص رسم الفقاعة
-        val fxTitle = TextView(this)
-        fxTitle.text = "تخصيص الرسم"
-        fxTitle.textSize = 18f
-        fxTitle.setPadding(0, pad, 0, 0)
-        box.addView(fxTitle)
+    private fun drawingBox(): LinearLayout {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.addView(sw("إظهار تأثير السحب", "effect", true))
         box.addView(colorRow())
         box.addView(seek("حجم الفقاعة", "fxSize", 70, 140, 100, "%", preview = false))
         box.addView(seek("شفافية الفقاعة (أقل = أشفّ)", "fxOpacity", 30, 100, 95, "%", preview = false))
         box.addView(sw("إظهار السهم", "fxArrow", true))
         box.addView(seek("قوة الاهتزاز (صفر = مطفي)", "vibrate", 0, 100, 50, "%", preview = false))
-
         val reset = Button(this)
         reset.text = "إعادة الضبط الافتراضي"
         reset.setOnClickListener { Cfg.reset(this); recreate() }
