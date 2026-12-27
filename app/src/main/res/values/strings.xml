@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Edge Back</string>
-    <string name="svc_desc">يسمح بالرجوع عند السحب من حافة الشاشة</string>
+    <string name="svc_desc">ينفّذ زر الرجوع فقط عند السحب من حافة الشاشة. لا يقرأ محتوى الشاشة ولا يجمع أي بيانات.</string>
 </resources>

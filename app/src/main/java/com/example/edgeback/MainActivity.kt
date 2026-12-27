@@ -1,6 +1,7 @@
 package com.example.edgeback
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -39,9 +40,29 @@ class MainActivity : Activity() {
         root.addView(TextView(this).apply { text = "Edge Back"; textSize = 26f })
         status = TextView(this).apply { textSize = 16f; setPadding(0, pad, 0, pad) }
         root.addView(status)
+        root.addView(TextView(this).apply {
+            text = "التفعيل مرة وحدة بس، وبعدها السحب من الحافة = رجوع مباشرة.\n" +
+                    "الخدمة تنفّذ الرجوع فقط: ما تقرأ الشاشة ولا تجمع بيانات."
+            textSize = 15f
+            setPadding(0, 0, 0, pad)
+        })
         root.addView(Button(this).apply {
-            text = "تفعيل الخدمة (إعدادات إمكانية الوصول)"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            text = "تفعيل Edge Back"
+            setOnClickListener { openServiceSettings() }
+        })
+        root.addView(TextView(this).apply {
+            text = "إذا كان زر التفعيل رمادياً (إعدادات مقيدة): افتح معلومات التطبيق ← ⋮ ← «السماح بالإعدادات المقيدة»، وبعدها ارجع فعّل الخدمة."
+            textSize = 14f
+            setPadding(0, pad, 0, pad / 2)
+        })
+        root.addView(Button(this).apply {
+            text = "فتح معلومات التطبيق"
+            setOnClickListener {
+                startActivity(Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName")
+                ))
+            }
         })
 
         root.addView(settingsBox())
@@ -139,11 +160,38 @@ class MainActivity : Activity() {
     }
 
     // ---------- الحالة والتحديث ----------
+    /** يفتح صفحة خدمة Edge Back نفسها مباشرة، وإذا رفض النظام يفتح قائمة إمكانية الوصول */
+    private fun openServiceSettings() {
+        val cn = ComponentName(this, EdgeService::class.java)
+        val direct = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+            .putExtra(Intent.EXTRA_COMPONENT_NAME, cn.flattenToString())
+        try {
+            startActivity(direct)
+        } catch (e: Exception) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            Toast.makeText(
+                this,
+                "اختار «Edge Back» من القائمة وفعّلها",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun isServiceEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val mine = ComponentName(this, EdgeService::class.java)
+        return enabled.split(':').any {
+            ComponentName.unflattenFromString(it) == mine
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-        val on = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-            ?.contains(packageName) == true
-        status.text = (if (on) "الخدمة شغالة ✅" else "الخدمة مو مفعلة ❌") +
+        val on = isServiceEnabled()
+        status.text = (if (on) "الخدمة شغالة ✅ اسحب من الحافة للرجوع"
+                       else "الخدمة مو مفعلة ❌ فعّلها مرة وحدة من الزر جوه") +
                 "\nالإصدار: ${BuildConfig.VERSION_NAME}"
     }
 

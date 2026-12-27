@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -104,18 +105,34 @@ class EdgeService : AccessibilityService() {
             zone.setBackgroundColor(Color.argb(110, 255, 152, 0))
         }
         var startX = 0f
+        var fired = false
         fun inward(x: Float): Float = if (left) x - startX else startX - x
+
+        // الرجوع يتنفّذ لحظة اكتمال مسافة السحب، بدون انتظار رفع الإصبع، ومرة وحدة لكل سحبة
+        fun fireBack() {
+            if (fired) return
+            fired = true
+            zone.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            hideFx()
+        }
 
         zone.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> startX = e.rawX
+                MotionEvent.ACTION_DOWN -> { startX = e.rawX; fired = false }
                 MotionEvent.ACTION_MOVE -> {
                     val d = inward(e.rawX)
-                    if (d > minOf(6 * dp, threshold / 3)) showFx((d / threshold).coerceIn(0f, 1f), e.rawY) else hideFx()
+                    when {
+                        fired -> Unit
+                        d >= threshold -> fireBack()
+                        d > minOf(6 * dp, threshold / 3) ->
+                            showFx((d / threshold).coerceIn(0f, 1f), e.rawY)
+                        else -> hideFx()
+                    }
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (inward(e.rawX) > threshold) performGlobalAction(GLOBAL_ACTION_BACK)
-                    hideFx()
+                    // احتياط إذا وصلت المسافة بدون أحداث حركة كافية
+                    if (inward(e.rawX) >= threshold) fireBack() else hideFx()
                 }
                 MotionEvent.ACTION_CANCEL -> hideFx()
             }
