@@ -1,5 +1,6 @@
 package com.example.edgeback
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
@@ -9,23 +10,56 @@ import java.net.URL
 object Updater {
     data class Info(val version: String, val apkUrl: String, val notes: String)
 
-    /** يرجع معلومات التحديث إذا اكو إصدار أحدث، وإلا null */
-    fun check(): Info? {
-        val c = URL("https://api.github.com/repos/${BuildConfig.REPO}/releases/latest")
+    /** نتيجة الفحص: تحديث موجود، أو ماكو تحديث، أو فشل الفحص */
+    data class Result(val info: Info?, val error: String?)
+
+    private fun fetch(path: String): String {
+        val c = URL("https://api.github.com/repos/${BuildConfig.REPO}/$path")
             .openConnection() as HttpURLConnection
         c.connectTimeout = 10000; c.readTimeout = 10000
         c.setRequestProperty("Accept", "application/vnd.github+json")
-        if (c.responseCode != 200) return null
-        val j = JSONObject(c.inputStream.bufferedReader().readText())
+        if (c.responseCode != 200) throw Exception("HTTP ${c.responseCode}")
+        return c.inputStream.bufferedReader().readText()
+    }
+
+    private fun parseRelease(j: JSONObject): Info? {
         val tag = j.getString("tag_name").removePrefix("v")
         val assets = j.getJSONArray("assets")
         var apk: String? = null
         for (i in 0 until assets.length()) {
             val a = assets.getJSONObject(i)
-            if (a.getString("name").endsWith(".apk")) { apk = a.getString("browser_download_url"); break }
+            if (a.getString("name").endsWith(".apk")) {
+                apk = a.getString("browser_download_url"); break
+            }
         }
-        if (apk == null || !isNewer(tag, BuildConfig.VERSION_NAME)) return null
-        return Info(tag, apk, j.optString("body"))
+        return apk?.let { Info(tag, it, j.optString("body")) }
+    }
+
+    /** يفحص آخر إصدار ويميز بين "ماكو تحديث" و"فشل الفحص" */
+    fun checkResult(): Result = try {
+        val info = parseRelease(JSONObject(fetch("releases/latest")))
+        if (info != null && isNewer(info.version, BuildConfig.VERSION_NAME))
+            Result(info, null)
+        else
+            Result(null, null)
+    } catch (e: Exception) {
+        Result(null, e.message ?: "خطأ")
+    }
+
+    /** يرجع معلومات التحديث إذا اكو إصدار أحدث، وإلا null */
+    fun check(): Info? = checkResult().info
+
+    /** أحدث إصدار أقدم من الحالي، للرجوع إليه إذا خرب تحديث */
+    fun previous(): Result = try {
+        val arr = JSONArray(fetch("releases?per_page=10"))
+        var found: Info? = null
+        for (i in 0 until arr.length()) {
+            val info = parseRelease(arr.getJSONObject(i)) ?: continue
+            if (isNewer(BuildConfig.VERSION_NAME, info.version)) { found = info; break }
+        }
+        Result(found, null)
+    } catch (e: Exception) {
+        Result(null, e.message ?: "خطأ")
     }
 
     private fun isNewer(remote: String, local: String): Boolean {

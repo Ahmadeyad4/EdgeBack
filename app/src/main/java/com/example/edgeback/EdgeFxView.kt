@@ -39,10 +39,32 @@ class EdgeFxView(context: Context, private val left: Boolean) : View(context) {
         }
 
     private val dp = resources.displayMetrics.density
-    private val blobH = 210f * dp
+
+    // تخصيص الرسم من الإعدادات: اللون والحجم والشفافية والسهم
+    private var scale = 1f
+    private var showArrow = true
     private val blobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(242, 18, 18, 20)
         style = Paint.Style.FILL
+    }
+
+    /** يعيد قراءة تخصيص الرسم من الإعدادات */
+    fun refresh() {
+        scale = Cfg.int(context, "fxSize", 100) / 100f
+        showArrow = Cfg.bool(context, "fxArrow", true)
+        val colors = intArrayOf(
+            Color.rgb(18, 18, 20),    // أسود
+            Color.rgb(25, 90, 220),   // أزرق
+            Color.rgb(0, 160, 80),    // أخضر
+            Color.rgb(210, 40, 50),   // أحمر
+            Color.rgb(120, 60, 200),  // بنفسجي
+            Color.rgb(245, 245, 245)  // أبيض
+        )
+        val idx = Cfg.int(context, "fxColor", 0).coerceIn(0, colors.lastIndex)
+        val opacity = Cfg.int(context, "fxOpacity", 95).coerceIn(10, 100)
+        blobPaint.color = colors[idx]
+        blobPaint.alpha = 255 * opacity / 100
+        arrowPaint.color = if (idx == colors.lastIndex) Color.BLACK else Color.WHITE
+        invalidate()
     }
     private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -53,13 +75,15 @@ class EdgeFxView(context: Context, private val left: Boolean) : View(context) {
     }
     private val path = Path()
 
+    init { refresh() }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (progress <= 0f || width <= 1 || height <= 1) return
 
         // الفقاعة تطلع بسرعة بالبداية وبعدين تتباطأ، مثل إيماءة النظام
-        val w = width * sqrt(progress)
-        val h = minOf(blobH, height.toFloat())
+        val w = minOf(width.toFloat(), 62f * dp * scale) * sqrt(progress)
+        val h = minOf(210f * dp * scale, height.toFloat())
         val top = (centerY - h / 2f).coerceIn(0f, maxOf(0f, height - h))
 
         // قاعدة الفقاعة على الحافة، وراسها يشير للداخل
@@ -76,6 +100,7 @@ class EdgeFxView(context: Context, private val left: Boolean) : View(context) {
         path.close()
         canvas.drawPath(path, blobPaint)
 
+        if (!showArrow) return
         // السهم يظهر من بداية السحب تقريباً
         val arrowAlpha = ((progress - 0.05f) / 0.6f).coerceIn(0f, 1f)
         if (arrowAlpha <= 0f) return
@@ -84,8 +109,8 @@ class EdgeFxView(context: Context, private val left: Boolean) : View(context) {
         val dir = if (left) 1f else -1f // اتجاه السهم للداخل
         val cy = top + h * 0.5f
         val cx = x(0.52f)
-        val halfShaft = 14f * dp
-        val headLen = 10.5f * dp
+        val halfShaft = 14f * dp * scale
+        val headLen = 10.5f * dp * scale
         val headAngle = Math.toRadians(42.0)
         val tipAx = cx + dir * halfShaft
         val tailAx = cx - dir * halfShaft

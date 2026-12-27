@@ -5,8 +5,13 @@ import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -16,11 +21,42 @@ class EdgeService : AccessibilityService() {
     private lateinit var wm: WindowManager
     private val views = mutableListOf<View>()
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> rebuild() }
+    private val handler = Handler(Looper.getMainLooper())
+
+    // فحص تحديث كل 6 ساعات طول ما الخدمة شغالة، ويا إشعار إذا نزل إصدار جديد
+    private val updateCheck = object : Runnable {
+        override fun run() {
+            Thread { runCatching { UpdateNotifier.checkAndNotify(this@EdgeService) } }.start()
+            handler.postDelayed(this, 6 * 60 * 60 * 1000L)
+        }
+    }
 
     override fun onServiceConnected() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         Cfg.sp(this).registerOnSharedPreferenceChangeListener(listener)
         rebuild()
+        handler.removeCallbacks(updateCheck)
+        handler.postDelayed(updateCheck, 60 * 1000L)
+    }
+
+    /** اهتزاز بقوة من الإعدادات، صفر يعني مطفي */
+    private fun vibrate() {
+        val strength = Cfg.int(this, "vibrate", 50).coerceIn(0, 100)
+        if (strength <= 0) return
+        runCatching {
+            val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= 31) {
+                (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+            } else {
+                @Suppress("DEPRECATION") getSystemService(VIBRATOR_SERVICE) as Vibrator
+            }
+            if (Build.VERSION.SDK_INT >= 26) {
+                vibrator?.vibrate(
+                    VibrationEffect.createOneShot(18, (255 * strength / 100).coerceAtLeast(1))
+                )
+            } else {
+                @Suppress("DEPRECATION") vibrator?.vibrate(18)
+            }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -61,7 +97,7 @@ class EdgeService : AccessibilityService() {
         // النافذة ثابتة بطول الشاشة، والرسم بس يتحدث داخلها ويا حركة الإصبع،
         // بدون إعادة ترتيب النافذة عند النظام حتى ما يتأخر السهم عن الإصبع.
         var fx: EdgeFxView? = null
-        val fxMaxW = (62 * dp).toInt()
+        val fxMaxW = (62 * dp * Cfg.int(this, "fxSize", 100) / 100f).toInt()
         if (Cfg.bool(this, "effect", true)) {
             val v = EdgeFxView(this, left)
             val lp = overlay(fxMaxW, screenH, false)
@@ -132,7 +168,7 @@ class EdgeService : AccessibilityService() {
         fun fireBack() {
             if (fired) return
             fired = true
-            zone.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            vibrate()
             performGlobalAction(GLOBAL_ACTION_BACK)
             finishFx()
         }
@@ -178,6 +214,7 @@ class EdgeService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        handler.removeCallbacks(updateCheck)
         runCatching { Cfg.sp(this).unregisterOnSharedPreferenceChangeListener(listener) }
         views.forEach { runCatching { wm.removeView(it) } }
         views.clear()

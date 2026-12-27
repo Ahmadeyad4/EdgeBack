@@ -1,13 +1,19 @@
 package com.example.edgeback
 
+import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.*
 import androidx.core.content.FileProvider
@@ -24,10 +30,13 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var panel: LinearLayout
     private lateinit var updTitle: TextView
+    private lateinit var updStatus: TextView
+    private lateinit var checkBtn: Button
     private lateinit var bar: ProgressBar
     private lateinit var mainBtn: Button
     private lateinit var stopBtn: Button
     private lateinit var previewSw: Switch
+    private lateinit var warnBox: LinearLayout
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -70,36 +79,136 @@ class MainActivity : Activity() {
             setOnClickListener { shareApp() }
         })
 
+        warnBox = gestureWarnBox()
+        root.addView(warnBox)
         root.addView(settingsBox())
+        root.addView(testZoneBox())
+        root.addView(guideBox())
+        root.addView(updatesBox())
+        setContentView(ScrollView(this).apply { addView(root) })
+        render()
+
+        // إذن الإشعارات حتى يوصلك تنبيه التحديث والتطبيق مسدود
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+
+        // فحص التحديث مع كل دخول للتطبيق
+        checkUpdates()
+    }
+
+    // ---------- خانة التحديثات ----------
+    private fun updatesBox(): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, pad, 0, 0)
+        }
+        box.addView(TextView(this).apply { text = "التحديثات"; textSize = 20f })
+        updStatus = TextView(this).apply {
+            text = "الإصدار الحالي: ${BuildConfig.VERSION_NAME}"
+            textSize = 15f
+            setPadding(0, pad / 2, 0, pad / 2)
+        }
+        box.addView(updStatus)
+        checkBtn = Button(this).apply {
+            text = "التحقق من التحديثات"
+            setOnClickListener { checkUpdates() }
+        }
+        box.addView(checkBtn)
+        box.addView(sw("إشعار عند توفر تحديث جديد", "notifyUpdate", true))
 
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setPadding(0, pad, 0, 0)
+            setPadding(0, pad / 2, 0, 0)
         }
-        updTitle = TextView(this).apply { textSize = 16f }
+        updTitle = TextView(this).apply { textSize = 15f }
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
         val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
         mainBtn = Button(this).apply { setOnClickListener { onMain() } }
         stopBtn = Button(this).apply { text = "إيقاف"; setOnClickListener { onStopClick() } }
         row.addView(mainBtn); row.addView(stopBtn)
         panel.addView(updTitle); panel.addView(bar); panel.addView(row)
-        root.addView(panel)
-        setContentView(ScrollView(this).apply { addView(root) })
-        render()
+        box.addView(panel)
 
-        // فحص التحديث مع كل دخول للتطبيق
+        box.addView(Button(this).apply {
+            text = "الرجوع للإصدار السابق"
+            setOnClickListener { confirmPrevious() }
+        })
+        return box
+    }
+
+    /** يفحص التحديثات ويعرض النتيجة بخانة التحديثات */
+    private fun checkUpdates() {
+        checkBtn.isEnabled = false
+        updStatus.text = "الإصدار الحالي: ${BuildConfig.VERSION_NAME}\nجاري التحقق من التحديثات…"
         Thread {
-            val r = runCatching { Updater.check() }.getOrNull()
+            val r = Updater.checkResult()
             runOnUiThread {
-                if (r != null) {
-                    info = r
-                    updTitle.text = "يتوفر تحديث جديد: ${r.version}\n${r.notes}"
-                    panel.visibility = View.VISIBLE
-                    render()
+                checkBtn.isEnabled = true
+                when {
+                    r.error != null -> {
+                        updStatus.text = "الإصدار الحالي: ${BuildConfig.VERSION_NAME}\n" +
+                                "ما كدرت أتحقق من التحديثات، تأكد من النت وحاول مرة ثانية"
+                        panel.visibility = View.GONE
+                    }
+                    r.info != null -> {
+                        info = r.info
+                        updStatus.text = "الإصدار الحالي: ${BuildConfig.VERSION_NAME}\n" +
+                                "اكو تحديث جديد: ${r.info.version}، حمّله من الزر جوه"
+                        updTitle.text = "شنو تغيّر بالإصدار ${r.info.version}:\n${cleanNotes(r.info.notes)}"
+                        panel.visibility = View.VISIBLE
+                        render()
+                    }
+                    else -> {
+                        updStatus.text = "الإصدار الحالي: ${BuildConfig.VERSION_NAME}\n" +
+                                "أنت على آخر إصدار ✓ ماكو تحديث"
+                        panel.visibility = View.GONE
+                    }
                 }
             }
         }.start()
+    }
+
+    private fun cleanNotes(notes: String): String =
+        notes.replace(Regex("\\*\\*Full Changelog\\*\\*:.*"), "")
+            .replace(Regex("https?://\\S+"), "")
+            .trim()
+            .ifEmpty { "تحسينات وإصلاحات" }
+
+    /** الرجوع لأحدث إصدار أقدم من الحالي */
+    private fun confirmPrevious() {
+        AlertDialog.Builder(this)
+            .setTitle("الرجوع للإصدار السابق")
+            .setMessage(
+                "راح ينزّل الإصدار اللي قبل الحالي ويثبّته.\n" +
+                        "إذا رفض النظام التثبيت لأن الإصدار أقدم، احذف التطبيق أولاً وبعدين ثبّت الملف المنزّل، وراح تحتاج تفعّل الخدمة من جديد."
+            )
+            .setPositiveButton("نزّل الإصدار السابق") { _, _ ->
+                updStatus.text = "جاري البحث عن الإصدار السابق…"
+                Thread {
+                    val r = Updater.previous()
+                    runOnUiThread {
+                        when {
+                            r.error != null ->
+                                updStatus.text = "ما كدرت أوصل للإصدارات، تأكد من النت وحاول مرة ثانية"
+                            r.info != null -> {
+                                info = r.info
+                                updStatus.text = "الإصدار السابق: ${r.info.version}، حمّله من الزر جوه"
+                                updTitle.text = "الرجوع للإصدار ${r.info.version}"
+                                panel.visibility = View.VISIBLE
+                                state = S.IDLE
+                                render()
+                            }
+                            else -> updStatus.text = "ماكو إصدار أقدم من الحالي"
+                        }
+                    }
+                }.start()
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
     }
 
     // ---------- الإعدادات ----------
@@ -112,7 +221,10 @@ class MainActivity : Activity() {
         return s
     }
 
-    private fun seek(label: String, key: String, lo: Int, hi: Int, def: Int, unit: String): LinearLayout {
+    private fun seek(
+        label: String, key: String, lo: Int, hi: Int, def: Int, unit: String,
+        preview: Boolean = true
+    ): LinearLayout {
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
         box.setPadding(0, pad / 2, 0, 0)
@@ -128,7 +240,7 @@ class MainActivity : Activity() {
                 t.text = "$label: $v$unit"
                 if (fromUser) {
                     Cfg.putInt(this@MainActivity, key, v)
-                    previewSw.isChecked = true   // نعرض المكان بلون أثناء التعديل
+                    if (preview) previewSw.isChecked = true   // نعرض المكان بلون أثناء التعديل
                 }
             }
             override fun onStartTrackingTouch(s: SeekBar?) {}
@@ -138,6 +250,169 @@ class MainActivity : Activity() {
         box.addView(sb, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         return box
+    }
+
+    /** اختيار لون الفقاعة */
+    private fun colorRow(): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, pad / 2, 0, pad / 2)
+        }
+        row.addView(TextView(this).apply { text = "لون الفقاعة: "; textSize = 16f })
+        val names = arrayOf("أسود", "أزرق", "أخضر", "أحمر", "بنفسجي", "أبيض")
+        val spinner = Spinner(this)
+        spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, names)
+        spinner.setSelection(Cfg.int(this, "fxColor", 0).coerceIn(0, names.lastIndex))
+        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                Cfg.putInt(this@MainActivity, "fxColor", pos)
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+        row.addView(spinner)
+        return row
+    }
+
+    /** منطقة تجربة: اسحب من حافتها وشوف الرسم ومسافة الرجوع مباشرة */
+    private fun testZoneBox(): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, pad, 0, 0)
+        }
+        box.addView(TextView(this).apply { text = "منطقة التجربة"; textSize = 20f })
+        val label = TextView(this).apply {
+            text = "اسحب من حافة المربع للداخل"
+            textSize = 15f
+            gravity = Gravity.CENTER
+        }
+        val dp = resources.displayMetrics.density
+        val frame = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(238, 238, 242))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (190 * dp).toInt()
+            )
+        }
+        val fxLeft = EdgeFxView(this, true)
+        val fxRight = EdgeFxView(this, false)
+        val fxW = (90 * dp).toInt()
+        frame.addView(fxLeft, FrameLayout.LayoutParams(
+            fxW, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.LEFT))
+        frame.addView(fxRight, FrameLayout.LayoutParams(
+            fxW, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.RIGHT))
+        frame.addView(label, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER))
+
+        var startX = 0f
+        var fromLeft = true
+        var active = false
+        var fired = false
+        frame.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    val edge = 36 * dp
+                    active = e.x < edge || e.x > v.width - edge
+                    fromLeft = e.x < v.width / 2f
+                    startX = e.x
+                    fired = false
+                    fxLeft.refresh(); fxRight.refresh()
+                    label.text = "اسحب من حافة المربع للداخل"
+                    v.parent?.requestDisallowInterceptTouchEvent(active)
+                }
+                MotionEvent.ACTION_MOVE -> if (active && !fired) {
+                    val d = if (fromLeft) e.x - startX else startX - e.x
+                    val fx = if (fromLeft) fxLeft else fxRight
+                    fx.centerY = e.y
+                    fx.progress = (d / (96f * dp)).coerceIn(0f, 1f)
+                    if (d >= Cfg.int(this, "dist", 60) * dp) {
+                        fired = true
+                        label.text = "تنفّذ الرجوع ✓"
+                        val start = fx.progress
+                        fx.animate().cancel()
+                        fx.animate().alpha(0f).setDuration(190)
+                            .setUpdateListener { a ->
+                                fx.progress = start + (1f - start) * a.animatedFraction
+                            }
+                            .withEndAction { fx.progress = 0f; fx.alpha = 1f }
+                            .start()
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!fired) {
+                        fxLeft.progress = 0f
+                        fxRight.progress = 0f
+                    }
+                    active = false
+                }
+            }
+            true
+        }
+        box.addView(frame)
+        return box
+    }
+
+    /** شرح التفعيل خطوة بخطوة، خصوصاً للي يستلم التطبيق من شخص */
+    private fun guideBox(): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, pad, 0, 0)
+        }
+        box.addView(TextView(this).apply { text = "دليل التفعيل"; textSize = 20f })
+        box.addView(TextView(this).apply {
+            textSize = 15f
+            setPadding(0, pad / 2, 0, 0)
+            text = "1. اضغط «تفعيل Edge Back» فوق، وشغّل الخدمة. هاي مرة وحدة بس.\n" +
+                    "2. إذا زر التشغيل رمادي وطلع «إعدادات مقيدة»: افتح «معلومات التطبيق» ← ⋮ ← «السماح بالإعدادات المقيدة» وأكّد بالبصمة أو الرمز، وبعدها ارجع شغّل الخدمة.\n" +
+                    "3. روح لأي تطبيق واسحب من حافة الشاشة للداخل، راح ترجع مثل زر الرجوع.\n" +
+                    "4. عدّل مسافة السحب وحجم المنطقة وشكل الفقاعة من الإعدادات، وجرّب بمنطقة التجربة فوق.\n" +
+                    "الخدمة تنفّذ الرجوع فقط: ما تقرأ الشاشة ولا تجمع بيانات."
+        })
+        return box
+    }
+
+    /** تحذير إذا إيماءات النظام الجانبية مفعّلة حتى ما يصير رجوع مزدوج */
+    private fun gestureWarnBox(): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, pad, 0, 0)
+            visibility = View.GONE
+        }
+        box.addView(TextView(this).apply {
+            text = "⚠️ إيماءات النظام الجانبية مفعّلة عندك، فالسحب من الحافة قد ينفّذ الرجوع مرتين. " +
+                    "اقترح تطفي جهة وحدة من Edge Back، أو تطفي إيماءات النظام من إعدادات الشاشة ← شريط التنقل."
+            textSize = 15f
+        })
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        row.addView(Button(this).apply {
+            text = "إطفاء الحافة اليمين"
+            setOnClickListener { Cfg.putBool(this@MainActivity, "right", false); recreate() }
+        })
+        row.addView(Button(this).apply {
+            text = "إطفاء الحافة اليسار"
+            setOnClickListener { Cfg.putBool(this@MainActivity, "left", false); recreate() }
+        })
+        box.addView(row)
+        return box
+    }
+
+    private fun systemSideGesturesOn(): Boolean {
+        // إيماءات النظام الجانبية تترك منطقة إيماءة على الحافتين
+        if (Build.VERSION.SDK_INT >= 29) {
+            val insets = window.decorView.rootWindowInsets
+            if (insets != null) {
+                val g = insets.systemGestureInsets
+                if (g.left > 0 || g.right > 0) return true
+            }
+        }
+        val mode = runCatching {
+            Settings.Secure.getInt(contentResolver, "navigation_mode")
+        }.getOrNull()
+        if (mode == 2) return true
+        val samsung = runCatching {
+            Settings.Global.getInt(contentResolver, "navigation_bar_gesture_while_hidden")
+        }.getOrNull()
+        return samsung == 1
     }
 
     private fun settingsBox(): LinearLayout {
@@ -157,6 +432,19 @@ class MainActivity : Activity() {
         box.addView(seek("عرض المنطقة", "width", 10, 80, 20, "dp"))
         box.addView(seek("ارتفاع المنطقة", "height", 10, 100, 60, "%"))
         box.addView(seek("مكان المنطقة (من الأعلى للأسفل)", "pos", 0, 100, 50, "%"))
+
+        // تخصيص رسم الفقاعة
+        val fxTitle = TextView(this)
+        fxTitle.text = "تخصيص الرسم"
+        fxTitle.textSize = 18f
+        fxTitle.setPadding(0, pad, 0, 0)
+        box.addView(fxTitle)
+        box.addView(colorRow())
+        box.addView(seek("حجم الفقاعة", "fxSize", 70, 140, 100, "%", preview = false))
+        box.addView(seek("شفافية الفقاعة (أقل = أشفّ)", "fxOpacity", 30, 100, 95, "%", preview = false))
+        box.addView(sw("إظهار السهم", "fxArrow", true))
+        box.addView(seek("قوة الاهتزاز (صفر = مطفي)", "vibrate", 0, 100, 50, "%", preview = false))
+
         val reset = Button(this)
         reset.text = "إعادة الضبط الافتراضي"
         reset.setOnClickListener { Cfg.reset(this); recreate() }
@@ -228,6 +516,9 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        window.decorView.post {
+            warnBox.visibility = if (systemSideGesturesOn()) View.VISIBLE else View.GONE
+        }
         val on = isServiceEnabled()
         status.text = (if (on) "الخدمة شغالة ✅ اسحب من الحافة للرجوع"
                        else "الخدمة مو مفعلة ❌ فعّلها مرة وحدة من الزر جوه") +
