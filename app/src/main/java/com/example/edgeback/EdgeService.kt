@@ -71,14 +71,52 @@ class EdgeService : AccessibilityService() {
             fx = v
         }
 
-        fun showFx(p: Float, y: Float) {
+        // سرعة الرسم ثابتة على مسافة سحب ثابتة، ما تعتمد على إعداد مسافة الرجوع.
+        // إعداد "dist" يحدد بس متى يتنفّذ الرجوع، والرسم يمشي بسرعته هو.
+        val fxDist = 96f * dp
+
+        fun showFx(d: Float, y: Float) {
             val v = fx ?: return
+            v.animate().cancel()
+            v.alpha = 1f
             v.centerY = y
-            v.progress = p
+            v.progress = (d / fxDist).coerceIn(0f, 1f)
         }
 
+        // اختفاء ناعم: الفقاعة ترجع للحافة بسرعة ثابتة بدل ما تختفي فجأة
         fun hideFx() {
-            fx?.progress = 0f
+            val v = fx ?: return
+            if (v.progress <= 0f) return
+            val start = v.progress
+            v.animate().cancel()
+            v.animate()
+                .alpha(1f)
+                .setDuration(130)
+                .setUpdateListener { anim ->
+                    v.progress = start * (1f - anim.animatedFraction)
+                }
+                .withEndAction { v.progress = 0f }
+                .start()
+        }
+
+        // من يتنفّذ الرجوع، الرسم يكمل ويختفي تدريجياً بسرعة ثابتة،
+        // حتى لو كانت مسافة الرجوع بالإعدادات قصيرة
+        fun finishFx() {
+            val v = fx ?: return
+            val start = v.progress
+            v.animate().cancel()
+            v.animate()
+                .alpha(0f)
+                .setDuration(190)
+                .setUpdateListener { anim ->
+                    val t = anim.animatedFraction
+                    v.progress = start + (1f - start) * t
+                }
+                .withEndAction {
+                    v.progress = 0f
+                    v.alpha = 1f
+                }
+                .start()
         }
 
         // منطقة اللمس
@@ -96,7 +134,7 @@ class EdgeService : AccessibilityService() {
             fired = true
             zone.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             performGlobalAction(GLOBAL_ACTION_BACK)
-            hideFx()
+            finishFx()
         }
 
         zone.setOnTouchListener { _, e ->
@@ -110,15 +148,20 @@ class EdgeService : AccessibilityService() {
                     val d = inward(e.rawX)
                     when {
                         fired -> Unit
-                        d >= threshold -> fireBack()
-                        d > minOf(6 * dp, threshold / 3) ->
-                            showFx((d / threshold).coerceIn(0f, 1f), e.rawY)
+                        d >= threshold -> {
+                            showFx(d, e.rawY)
+                            fireBack()
+                        }
+                        d > 6 * dp -> showFx(d, e.rawY)
                         else -> hideFx()
                     }
                 }
                 MotionEvent.ACTION_UP -> {
                     // احتياط إذا وصلت المسافة بدون أحداث حركة كافية
-                    if (inward(e.rawX) >= threshold) fireBack() else hideFx()
+                    if (inward(e.rawX) >= threshold) {
+                        showFx(inward(e.rawX), e.rawY)
+                        fireBack()
+                    } else hideFx()
                 }
                 MotionEvent.ACTION_CANCEL -> hideFx()
             }
