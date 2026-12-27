@@ -37,6 +37,9 @@ class MainActivity : Activity() {
     private lateinit var stopBtn: Button
     private lateinit var previewSw: Switch
     private lateinit var warnBox: LinearLayout
+    private lateinit var homePage: LinearLayout
+    private val groupPages = mutableListOf<LinearLayout>()
+    private var openGroup = -1
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -49,8 +52,19 @@ class MainActivity : Activity() {
         }
         root.addView(TextView(this).apply { text = "Edge Back"; textSize = 26f })
 
+        homePage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        homePage.addView(TextView(this).apply {
+            text = "اختر مجموعة"
+            textSize = 16f
+            setPadding(0, pad / 2, 0, pad / 2)
+        })
+        root.addView(homePage)
+
         // 1) التفعيل
-        val activation = section("1. التفعيل")
+        val activation = groupPage("⚙️", "التفعيل")
         status = TextView(this).apply { textSize = 16f; setPadding(0, pad / 2, 0, pad) }
         activation.addView(status)
         activation.addView(TextView(this).apply {
@@ -78,23 +92,23 @@ class MainActivity : Activity() {
             }
         })
         activation.addView(guideBox())
-        root.addView(activation)
+        addGroup(root, "⚙️", "التفعيل", "تشغيل الخدمة ودليل الإعدادات المقيدة", activation)
 
         // 2) السحب
-        val swipe = section("2. السحب")
+        val swipe = groupPage("👆", "السحب")
         warnBox = gestureWarnBox()
         swipe.addView(warnBox)
         swipe.addView(swipeBox())
-        root.addView(swipe)
+        addGroup(root, "👆", "السحب", "الحافة والمسافة وعرض المنطقة وارتفاعها", swipe)
 
         // 3) الرسم، ومنطقة التجربة تحته مباشرة
-        val drawing = section("3. الرسم")
+        val drawing = groupPage("🎨", "الرسم")
         drawing.addView(drawingBox())
         drawing.addView(testZoneBox())
-        root.addView(drawing)
+        addGroup(root, "🎨", "الرسم", "الفقاعة والسهم والاهتزاز ومنطقة التجربة", drawing)
 
         // 4) التحديثات والمشاركة
-        root.addView(updatesBox())
+        addGroup(root, "🔄", "التحديثات والمشاركة", "فحص التحديث والإشعار ومشاركة التطبيق", updatesBox())
         setContentView(ScrollView(this).apply { addView(root) })
         render()
 
@@ -109,18 +123,83 @@ class MainActivity : Activity() {
         checkUpdates()
     }
 
-    /** قسم واضح بعنوان، حتى تبقى الإعدادات مرتبة وما تضيع بينها */
-    private fun section(title: String): LinearLayout {
+    /** صفحة مجموعة: زر رجوع لقائمة المجموعات وعنوانها بأيقونتها */
+    private fun backRow(icon: String, title: String): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        row.addView(Button(this).apply {
+            text = "رجوع"
+            setOnClickListener { showHome() }
+        })
+        row.addView(TextView(this).apply {
+            text = "  $icon  $title"
+            textSize = 21f
+        })
+        return row
+    }
+
+    private fun groupPage(icon: String, title: String): LinearLayout {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, pad, 0, pad / 2)
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(0, pad / 2, 0, pad / 2)
         }
-        box.addView(TextView(this).apply {
-            text = title
-            textSize = 21f
-            setPadding(0, 0, 0, pad / 2)
-        })
+        box.addView(backRow(icon, title))
         return box
+    }
+
+    /** أيقونة مجموعة بالشاشة الرئيسية: ضغطها يفتح محتواها فقط */
+    private fun addGroup(root: LinearLayout, icon: String, title: String, desc: String, page: LinearLayout) {
+        val index = groupPages.size
+        page.visibility = View.GONE
+        groupPages.add(page)
+        root.addView(page)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(pad, pad, pad, pad)
+            setBackgroundColor(Color.rgb(238, 238, 242))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showGroup(index) }
+        }
+        card.addView(TextView(this).apply { text = icon; textSize = 34f })
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(pad, 0, 0, 0)
+        }
+        texts.addView(TextView(this).apply { text = title; textSize = 20f })
+        texts.addView(TextView(this).apply { text = desc; textSize = 14f })
+        card.addView(texts)
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, pad / 3, 0, pad / 3)
+        }
+        wrap.addView(card)
+        homePage.addView(wrap)
+    }
+
+    private fun showGroup(index: Int) {
+        openGroup = index
+        homePage.visibility = View.GONE
+        groupPages.forEachIndexed { i, page -> page.visibility = if (i == index) View.VISIBLE else View.GONE }
+    }
+
+    private fun showHome() {
+        openGroup = -1
+        groupPages.forEach { it.visibility = View.GONE }
+        homePage.visibility = View.VISIBLE
+    }
+
+    /** زر رجوع الهاتف داخل مجموعة يرجع لقائمة المجموعات أولاً */
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (openGroup >= 0) showHome() else super.onBackPressed()
     }
 
     // ---------- خانة التحديثات ----------
@@ -129,7 +208,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(0, pad, 0, 0)
         }
-        box.addView(TextView(this).apply { text = "4. التحديثات والمشاركة"; textSize = 21f })
+        box.addView(backRow("🔄", "التحديثات والمشاركة"))
         updStatus = TextView(this).apply {
             text = "الإصدار الحالي: ${BuildConfig.VERSION_NAME}"
             textSize = 15f
